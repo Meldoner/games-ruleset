@@ -1,1 +1,1 @@
-https://wpc-download.gfe.nvidia.com/static/9dec258f/fingerprint.db
+https://wpc-download.gfe.nvidia.com/static/ae2f8078/fingerprint.db
