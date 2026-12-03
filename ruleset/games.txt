@@ -2,7 +2,7 @@
 # Source: Discord detectable
 # Source: NVIDIA fingerprint.db
 # Source: Xbox KnownGameList
-# Rules: 13897
+# Rules: 13899
 PROCESS-NAME-REGEX,(?i)-win(?:64|32|gdk)-shipping\.exe$
 PROCESS-NAME-REGEX,(?i)^start_protected_game\.exe$
 PROCESS-NAME-REGEX,(?i)^EasyAntiCheat\.exe$
@@ -678,6 +678,7 @@ PROCESS-NAME-REGEX,(?i)^arma3launcher\.exe$
 PROCESS-NAME-REGEX,(?i)^arma3server\.exe$
 PROCESS-NAME-REGEX,(?i)^arma3server_x64\.exe$
 PROCESS-NAME-REGEX,(?i)^armajet\.exe$
+PROCESS-NAME-REGEX,(?i)^ArmaReforger\.exe$
 PROCESS-NAME-REGEX,(?i)^armareforger_be\.exe$
 PROCESS-NAME-REGEX,(?i)^armareforgersteam\.exe$
 PROCESS-NAME-REGEX,(?i)^armareforgersteam_experimental\.exe$
@@ -8747,6 +8748,7 @@ PROCESS-NAME-REGEX,(?i)^pesterquest\.exe$
 PROCESS-NAME-REGEX,(?i)^pesticide not required\.exe$
 PROCESS-NAME-REGEX,(?i)^pet idle\.exe$
 PROCESS-NAME-REGEX,(?i)^pet shop\.exe$
+PROCESS-NAME-REGEX,(?i)^petitplanet\.exe$
 PROCESS-NAME-REGEX,(?i)^pets hotel\.exe$
 PROCESS-NAME-REGEX,(?i)^pewdiepielegendofthebrofist\.exe$
 PROCESS-NAME-REGEX,(?i)^pftg\.exe$
