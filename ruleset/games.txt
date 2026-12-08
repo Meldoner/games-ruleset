@@ -2,7 +2,7 @@
 # Source: Discord detectable
 # Source: NVIDIA fingerprint.db
 # Source: Xbox KnownGameList
-# Rules: 13899
+# Rules: 13902
 PROCESS-NAME-REGEX,(?i)-win(?:64|32|gdk)-shipping\.exe$
 PROCESS-NAME-REGEX,(?i)^start_protected_game\.exe$
 PROCESS-NAME-REGEX,(?i)^EasyAntiCheat\.exe$
@@ -2628,6 +2628,7 @@ PROCESS-NAME-REGEX,(?i)^davigo\.exe$
 PROCESS-NAME-REGEX,(?i)^Dawn\.exe$
 PROCESS-NAME-REGEX,(?i)^dawnlands\.exe$
 PROCESS-NAME-REGEX,(?i)^dawnofman\.exe$
+PROCESS-NAME-REGEX,(?i)^DawnOfWar4\.exe$
 PROCESS-NAME-REGEX,(?i)^dawnwalker\.exe$
 PROCESS-NAME-REGEX,(?i)^Daylight\.exe$
 PROCESS-NAME-REGEX,(?i)^DaylightLauncher\.exe$
@@ -9390,6 +9391,8 @@ PROCESS-NAME-REGEX,(?i)^rayman origins\.exe$
 PROCESS-NAME-REGEX,(?i)^rayman2\.exe$
 PROCESS-NAME-REGEX,(?i)^rayman3\.exe$
 PROCESS-NAME-REGEX,(?i)^rayman30th\.exe$
+PROCESS-NAME-REGEX,(?i)^RaymanLegendsRetold\.exe$
+PROCESS-NAME-REGEX,(?i)^RaymanLegendsRetold_steam\.exe$
 PROCESS-NAME-REGEX,(?i)^rayne1\.exe$
 PROCESS-NAME-REGEX,(?i)^rb2\.exe$
 PROCESS-NAME-REGEX,(?i)^rbdoom3bfg\.exe$
