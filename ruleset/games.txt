@@ -2,7 +2,7 @@
 # Source: Discord detectable
 # Source: NVIDIA fingerprint.db
 # Source: Xbox KnownGameList
-# Rules: 13902
+# Rules: 13905
 PROCESS-NAME-REGEX,(?i)-win(?:64|32|gdk)-shipping\.exe$
 PROCESS-NAME-REGEX,(?i)^start_protected_game\.exe$
 PROCESS-NAME-REGEX,(?i)^EasyAntiCheat\.exe$
@@ -3847,6 +3847,7 @@ PROCESS-NAME-REGEX,(?i)^exo one\.exe$
 PROCESS-NAME-REGEX,(?i)^exoblast\.exe$
 PROCESS-NAME-REGEX,(?i)^exocolonist\.exe$
 PROCESS-NAME-REGEX,(?i)^exoddus\.exe$
+PROCESS-NAME-REGEX,(?i)^exodus\.exe$
 PROCESS-NAME-REGEX,(?i)^EXOPRIMAL\.exe$
 PROCESS-NAME-REGEX,(?i)^exoprimal_beta\.exe$
 PROCESS-NAME-REGEX,(?i)^Exorcist\.exe$
@@ -10490,8 +10491,10 @@ PROCESS-NAME-REGEX,(?i)^sill cats\.exe$
 PROCESS-NAME-REGEX,(?i)^silly polly beast\.exe$
 PROCESS-NAME-REGEX,(?i)^silt\.exe$
 PROCESS-NAME-REGEX,(?i)^silver creek falls\.exe$
+PROCESS-NAME-REGEX,(?i)^silver palace\.exe$
 PROCESS-NAME-REGEX,(?i)^silverbullet\.exe$
 PROCESS-NAME-REGEX,(?i)^SilverChains\.exe$
+PROCESS-NAME-REGEX,(?i)^silverpalace\.exe$
 PROCESS-NAME-REGEX,(?i)^sim companies\.exe$
 PROCESS-NAME-REGEX,(?i)^simairport\.exe$
 PROCESS-NAME-REGEX,(?i)^simcity 4\.exe$
