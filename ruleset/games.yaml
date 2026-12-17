@@ -2,7 +2,7 @@
 # Source: Discord detectable
 # Source: NVIDIA fingerprint.db
 # Source: Xbox KnownGameList
-# Rules: 13905
+# Rules: 13906
 payload:
   - 'PROCESS-NAME-REGEX,(?i)-win(?:64|32|gdk)-shipping\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^start_protected_game\.exe$'
@@ -11755,6 +11755,7 @@ payload:
   - 'PROCESS-NAME-REGEX,(?i)^tfoc\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^TFOL\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^tft\.exe$'
+  - 'PROCESS-NAME-REGEX,(?i)^tftclient\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^tgaac\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^tgame\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^tgp_daemon\.exe$'
