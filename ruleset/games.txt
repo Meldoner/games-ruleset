@@ -2,7 +2,7 @@
 # Source: Discord detectable
 # Source: NVIDIA fingerprint.db
 # Source: Xbox KnownGameList
-# Rules: 13906
+# Rules: 13908
 PROCESS-NAME-REGEX,(?i)-win(?:64|32|gdk)-shipping\.exe$
 PROCESS-NAME-REGEX,(?i)^start_protected_game\.exe$
 PROCESS-NAME-REGEX,(?i)^EasyAntiCheat\.exe$
@@ -11232,8 +11232,10 @@ PROCESS-NAME-REGEX,(?i)^strangebrigade\.exe$
 PROCESS-NAME-REGEX,(?i)^StrangeBrigade_DX12\.exe$
 PROCESS-NAME-REGEX,(?i)^StrangeBrigade_Vulkan\.exe$
 PROCESS-NAME-REGEX,(?i)^strangenight\.exe$
+PROCESS-NAME-REGEX,(?i)^stranger than heaven\.exe$
 PROCESS-NAME-REGEX,(?i)^stranger\.exe$
 PROCESS-NAME-REGEX,(?i)^strangerofswordcity\.exe$
+PROCESS-NAME-REGEX,(?i)^strangerthanheaven\.exe$
 PROCESS-NAME-REGEX,(?i)^strangetelephone2\.0\.exe$
 PROCESS-NAME-REGEX,(?i)^strategos\.exe$
 PROCESS-NAME-REGEX,(?i)^strategy\. r2_launcher\.exe$
