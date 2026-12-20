@@ -2,7 +2,7 @@
 # Source: Discord detectable
 # Source: NVIDIA fingerprint.db
 # Source: Xbox KnownGameList
-# Rules: 13908
+# Rules: 13909
 payload:
   - 'PROCESS-NAME-REGEX,(?i)-win(?:64|32|gdk)-shipping\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^start_protected_game\.exe$'
@@ -9706,6 +9706,7 @@ payload:
   - 'PROCESS-NAME-REGEX,(?i)^rivercitygirls\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^rks\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^rks_e\.exe$'
+  - 'PROCESS-NAME-REGEX,(?i)^rlbeta\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^rll3\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^rll4\.exe$'
   - 'PROCESS-NAME-REGEX,(?i)^rms\.exe$'
