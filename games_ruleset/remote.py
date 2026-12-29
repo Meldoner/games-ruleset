@@ -1,37 +1,17 @@
-#!/usr/bin/env python3
-"""
-Downloads the NVIDIA and Xbox game databases directly from their servers,
-so the ruleset can be built without NVIDIA App / Game Bar (e.g. in GitHub Actions).
-
-NVIDIA  fingerprint.db
-    https://wpc-download.gfe.nvidia.com/static/<hash>/fingerprint.db
-    The <hash> changes with every new database. The current link (and its sha256) comes
-    from the public manifest https://ops-gx.nvidia.com/v3/applications/ontology/ontology.json
-    (the same request NVIDIA App makes). The last used link is kept in
-    sources/nvidia_url.txt as a fallback.
-
-Xbox    KnownGameList
-    https://dlassets-ssl.xboxlive.com/public/content/kgl/Version/<rev>/kgl.<rev>.compressed
-    <rev> grows (not every number exists). The latest one is found by probing numbers
-    after the last known revision (sources/xbox_rev.txt). The file is packed with the
-    Windows Compression API (XPRESS = MS-XCA Plain LZ77) and contains JSON. It is
-    unpacked in pure Python (works on Linux); on Windows cabinet.dll is the fallback.
-    Check the pure-Python unpacker against Windows:  python remote_sources.py --selftest
-
-Usable on its own for a quick check:
-    python remote_sources.py            # prints what it finds, downloads nothing big twice
-"""
+"""NVIDIA and Xbox downloads, revision discovery and XPRESS decoding."""
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
-import sys
-import tempfile
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+from . import windows
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 NVIDIA_DEFAULT_URL = "https://wpc-download.gfe.nvidia.com/static/21a4fd5d/fingerprint.db"
@@ -44,14 +24,11 @@ KGL_MAX_GAP = 40          # stop probing after this many missing numbers in a ro
 MS_COMPRESS_MAGIC = b"\x0a\x51\xe5\xc0"
 
 
-def log(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
-
-
 def http_get(url: str, timeout: int = 120) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+        data = r.read()
+        return gzip.decompress(data) if r.headers.get("Content-Encoding") == "gzip" else data
 
 
 def http_exists(url: str) -> bool:
@@ -59,8 +36,10 @@ def http_exists(url: str) -> bool:
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status == 200
-    except urllib.error.HTTPError:
-        return False
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
 
 
 # ---------------- NVIDIA ----------------
@@ -109,30 +88,32 @@ def nvidia_download(url: str, sha256: str | None = None) -> bytes:
 
 
 def nvidia_parse(data: bytes, include_apps: bool = False):
-    """Parses with local_games_to_mihomo.parse_fingerprint (same rules as for the local file)."""
-    import local_games_to_mihomo as loc
-    with tempfile.TemporaryDirectory() as d:
-        p = Path(d) / "fingerprint.db"
-        p.write_bytes(data)
-        return loc.parse_fingerprint(p, include_apps)
+    return windows.parse_fingerprint_data(data, include_apps)
 
 
 # ---------------- Xbox ----------------
 
+
 def kgl_latest(start_rev: int, max_gap: int = KGL_MAX_GAP) -> int | None:
-    """Highest existing revision >= start_rev (probing upward, tolerating gaps)."""
-    best = start_rev if http_exists(KGL_URL.format(rev=start_rev)) else None
+    """Probe small batches, preserving the original consecutive-misses cutoff."""
+    def exists(rev: int) -> bool:
+        return http_exists(KGL_URL.format(rev=rev))
+
+    best = None
     rev, misses = start_rev, 0
-    while misses < max_gap:
-        rev += 1
-        if http_exists(KGL_URL.format(rev=rev)):
-            best, misses = rev, 0
-        else:
-            misses += 1
-    if best is None:  # start_rev itself may be gone: look a bit backwards
-        for r in range(start_rev - 1, max(0, start_rev - max_gap), -1):
-            if http_exists(KGL_URL.format(rev=r)):
-                return r
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        while misses < max_gap:
+            batch = range(rev, rev + min(4, max_gap - misses))
+            for current, found in zip(batch, pool.map(exists, batch)):
+                if found:
+                    best, misses = current, 0
+                elif current != start_rev:
+                    misses += 1
+            rev = batch.stop
+    if best is None:
+        for rev in range(start_rev - 1, max(0, start_rev - max_gap), -1):
+            if exists(rev):
+                return rev
     return best
 
 
@@ -345,7 +326,6 @@ PLACEHOLDER = re.compile(r"^\$\{(.+)\}(\.exe)$", re.I)  # "${garden story}.exe" 
 def kgl_parse(raw: bytes) -> dict[str, set[str]]:
     """KGL JSON -> {exe: {game names}}. The schema is undocumented, so the JSON is walked:
     every string ending with .exe is taken (basename), with a name-like sibling as title."""
-    import local_games_to_mihomo as loc
     doc = json.loads(raw.decode("utf-8-sig"))
     out: dict[str, set[str]] = {}
 
@@ -364,135 +344,12 @@ def kgl_parse(raw: bytes) -> dict[str, set[str]]:
             for v in node:
                 walk(v, title)
         elif isinstance(node, str) and node.lower().endswith(".exe"):
-            exe = loc.basename(node)
+            exe = windows.basename(node)
             m = PLACEHOLDER.match(exe)
             if m:
                 exe = m.group(1).strip() + m.group(2)
-            if loc.EXE_FULL.match(exe):
+            if windows.EXE_FULL.match(exe):
                 out.setdefault(exe, set()).add(title or "Xbox KnownGameList")
 
     walk(doc)
     return out
-
-
-def kgl_sample(raw: bytes, n: int = 2) -> str:
-    """First entries of the JSON, for checking the schema."""
-    doc = json.loads(raw.decode("utf-8-sig"))
-    entries = doc.get("entries") if isinstance(doc, dict) else None
-    if isinstance(entries, list):
-        return json.dumps({"version": doc.get("version"), "entries[:n]": entries[:n]},
-                          ensure_ascii=False, indent=1)[:3000]
-    return json.dumps(doc, ensure_ascii=False)[:3000]
-
-
-def selftest(path: str | None) -> int:
-    """Windows: compares the pure-Python unpacker with cabinet.dll on a real KGL file."""
-    import hashlib
-    import time
-    if path:
-        data = Path(path).read_bytes()
-    else:
-        rev = kgl_latest(KGL_DEFAULT_REV)
-        data = http_get(KGL_URL.format(rev=rev))
-        Path(f"kgl.{rev}.compressed").write_bytes(data)
-    log(f"input: {len(data)} B, header {data[:24].hex(' ')}")
-    t = time.time()
-    try:
-        py = ms_decompress_py(data, validate=_is_json)
-        log(f"python: {len(py)} B sha256={hashlib.sha256(py).hexdigest()[:16]} ({time.time() - t:.1f}s)")
-    except Exception as e:  # noqa: BLE001
-        py = None
-        log(f"python: FAILED {e}")
-    if os.name == "nt":
-        win = ms_decompress_win(data)
-        log(f"windows: {len(win)} B sha256={hashlib.sha256(win).hexdigest()[:16]}")
-        log("RESULT: " + ("OK, identical" if py == win else "MISMATCH, please send the .compressed file"))
-        return 0 if py == win else 1
-    log("RESULT: " + ("OK (valid JSON)" if py else "FAILED"))
-    return 0 if py else 1
-
-
-def find_nvidia_endpoint() -> int:
-    """Windows: searches NVIDIA App files for the request that returns DAO metadata
-    (the source of the static/<hash>/ link). Read-only; prints candidate strings."""
-    roots = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVIDIA app",
-             Path(os.environ.get("LOCALAPPDATA", "")) / "NVIDIA Corporation" / "NVIDIA app"]
-    pat = re.compile(r"wpc|\bdao\b|/dao|ontology|fingerprint|metadata", re.I)
-    ascii_re = re.compile(rb"[\x20-\x7e]{6,400}")
-    u16_re = re.compile(rb"(?:[\x20-\x7e]\x00){6,400}")
-    seen: dict[str, str] = {}
-    exts = {".dll", ".exe", ".js", ".json", ".html", ".cfg", ".xml", ".txt", ".ini"}
-    for root in roots:
-        if not root.is_dir():
-            continue
-        for p in root.rglob("*"):
-            if not p.is_file() or p.suffix.lower() not in exts or "CefCache" in p.parts:
-                continue
-            try:
-                if p.stat().st_size > 80 * 1024 * 1024:
-                    continue
-                data = p.read_bytes()
-            except OSError:
-                continue
-            for rx, enc in ((ascii_re, "ascii"), (u16_re, "utf-16-le")):
-                for m in rx.finditer(data):
-                    t = m.group().decode(enc, "ignore").strip()
-                    if pat.search(t) and ("/" in t or "http" in t or "%s" in t or "{" in t):
-                        seen.setdefault(t[:300], p.name)
-    lines = [f"{v}: {k}" for k, v in sorted(seen.items(), key=lambda kv: (kv[1], kv[0]))]
-    Path("nvidia_endpoint.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    log(f"{len(lines)} candidate strings saved to nvidia_endpoint.txt")
-    return 0
-
-
-def main() -> int:
-    if len(sys.argv) >= 2 and sys.argv[1] == "--find-nvidia-endpoint":
-        return find_nvidia_endpoint()
-    if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
-        return selftest(sys.argv[2] if len(sys.argv) > 2 else None)
-    if len(sys.argv) == 3 and sys.argv[1] == "--write-nvidia-url":
-        # Used by update_sources.ps1 on the PC: store the current link if NVIDIA App knows it.
-        url = nvidia_url_from_local()
-        if not url:
-            log("NVIDIA App DAO metadata not found; link not updated")
-            return 1
-        dst = Path(sys.argv[2])
-        old = dst.read_text(encoding="utf-8").strip() if dst.exists() else ""
-        if old != url:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(url + "\n", encoding="utf-8", newline="\n")
-            log(f"NVIDIA link updated: {old or '(none)'} -> {url}")
-        else:
-            log("NVIDIA link unchanged")
-        return 0
-    sha = None
-    try:
-        cur = nvidia_current()
-        url, sha = cur["url"], cur.get("sha256")
-        log(f"NVIDIA manifest: version {cur.get('version')}")
-    except Exception as e:  # noqa: BLE001
-        log(f"NVIDIA manifest failed ({e}), using fallback link")
-        url = nvidia_url_from_local() or NVIDIA_DEFAULT_URL
-    log(f"NVIDIA url: {url}")
-    try:
-        part, mode = nvidia_parse(nvidia_download(url, sha))
-        log(f"NVIDIA: {len(part)} exe names ({mode})")
-    except Exception as e:  # noqa: BLE001
-        log(f"NVIDIA failed: {e}")
-    rev = kgl_latest(KGL_DEFAULT_REV)
-    log(f"Xbox latest revision: {rev}")
-    if rev:
-        try:
-            raw = ms_decompress(http_get(KGL_URL.format(rev=rev)))
-            Path(f"kgl.{rev}.json").write_bytes(raw)
-            log(f"Xbox: {len(raw)} bytes JSON saved to kgl.{rev}.json")
-            log(kgl_sample(raw))
-            log(f"Xbox: {len(kgl_parse(raw))} exe names")
-        except Exception as e:  # noqa: BLE001
-            log(f"Xbox failed: {e}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    sys.exit(main())

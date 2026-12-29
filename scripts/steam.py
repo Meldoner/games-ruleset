@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Builds a Mihomo rule-provider (behavior: classical) from Steam app configs:
 the same data SteamDB shows on /app/<id>/config/ (installdir + launch options),
@@ -19,23 +18,22 @@ Where app IDs come from (combine freely):
                                         ~150k+ apps, takes a while; use --cache.
 
 Examples:
-    python steam_games_to_mihomo.py --appid 1808500
-    python steam_games_to_mihomo.py --steam-library "C:/Program Files (x86)/Steam" --path-rules
-    python steam_games_to_mihomo.py --all --api-key XXXX --cache steam_cache.json --comments
+    python -m scripts.steam --appid 1808500
+    python -m scripts.steam --steam-library "C:/Program Files (x86)/Steam" --path-rules per-game
+    python -m scripts.steam --all --api-key XXXX --cache steam_cache.json --comments
 
-Output can be merged with discord_games_to_mihomo.py: write a plain list with
+Output can be merged with python -m scripts.discord: write a plain list with
 --names-out names.txt and pass it there as --extra names.txt.
 
 Note on Unreal Engine games: the launch exe (e.g. PioneerGame.exe for ARC Raiders)
 is often a small stub that starts <Name>-Win64-Shipping.exe, the process that
-actually uses the network. Use --path-rules (one rule per game folder, catches
+actually uses the network. Use --path-rules per-game (one rule per game folder, catches
 every exe inside) or --ue-shipping (adds the guessed Shipping name).
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import json
 import re
 import sys
@@ -44,26 +42,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-GENERIC_NAMES = {
-    "game.exe", "launcher.exe", "client.exe", "start.exe", "setup.exe",
-    "main.exe", "app.exe", "run.exe", "play.exe", "update.exe", "updater.exe",
-    "java.exe", "javaw.exe", "python.exe", "pythonw.exe", "node.exe", "nw.exe",
-    "electron.exe", "dosbox.exe", "scummvm.exe", "love.exe", "steam.exe",
-    "cmd.exe", "powershell.exe", "explorer.exe", "rundll32.exe", "unins000.exe",
-    "vcredist_x64.exe", "vcredist_x86.exe", "dxsetup.exe", "uninstall.exe",
-}
-SKIP_LAUNCH_TYPES = {"editor", "server", "none"}   # override with --launch-types all
-GAME_TYPES = {"game"}                              # --types game,application,demo ...
-STEAM_PATH_RULE = r"PROCESS-PATH-REGEX,(?i).*[\\/]steamapps[\\/]common[\\/].*"
-
-
-def rx_escape(s: str) -> str:
-    """Escape only regex metacharacters (Go RE2 rejects escapes like '\\ ')."""
-    return re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", s)
-
-
-def log(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
+from games_ruleset.names import is_junk
+from games_ruleset.platforms import add_platform_argument
+from games_ruleset.rules import Catalog, STEAM_PATH_RULE, render, rx_escape
+from games_ruleset.storage import log, write_text
+from games_ruleset.steam import launches
 
 
 # ---------- app ID sources ----------
@@ -80,21 +63,18 @@ def ids_from_file(path: Path) -> set[int]:
 def ids_from_library(root: Path) -> set[int]:
     """Reads appmanifest_<id>.acf from a Steam library (root or its steamapps)."""
     steamapps = root if root.name.lower() == "steamapps" else root / "steamapps"
-    ids = set()
-    for f in steamapps.glob("appmanifest_*.acf"):
-        m = re.match(r"appmanifest_(\d+)\.acf$", f.name)
-        if m:
-            ids.add(int(m.group(1)))
-    # Other libraries listed in libraryfolders.vdf
+    libraries = {steamapps}
     vdf = steamapps / "libraryfolders.vdf"
     if vdf.exists():
-        for p in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="ignore")):
-            other = Path(p.replace("\\\\", "\\")) / "steamapps"
-            if other.resolve() != steamapps.resolve() and other.is_dir():
-                for f in other.glob("appmanifest_*.acf"):
-                    m = re.match(r"appmanifest_(\d+)\.acf$", f.name)
-                    if m:
-                        ids.add(int(m.group(1)))
+        for path in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="ignore")):
+            libraries.add(Path(path.replace("\\\\", "\\")) / "steamapps")
+
+    ids = set()
+    for library in libraries:
+        for manifest in library.glob("appmanifest_*.acf"):
+            appid = manifest.stem.removeprefix("appmanifest_")
+            if appid.isdigit():
+                ids.add(int(appid))
     return ids
 
 
@@ -165,29 +145,9 @@ def fetch_appinfo(ids: list[int], cache: dict[str, dict], chunk: int, cache_path
 
 # ---------- extraction ----------
 
-def exe_basename(path: str) -> str | None:
-    p = path.strip().strip('"').replace("\\", "/")
-    p = re.sub(r"^\./+", "", p)
-    base = p.rsplit("/", 1)[-1].strip()
-    if not base or "," in base or "://" in path:
-        return None
-    return base
-
-
-def launch_os_ok(entry: dict, oses: set[str] | None) -> bool:
-    if oses is None:
-        return True
-    oslist = str((entry.get("config") or {}).get("oslist", "")).lower()
-    if not oslist:  # no oslist = all platforms
-        return True
-    return any(o in oses for o in oslist.split(","))
-
-
 def extract(cache: dict[str, dict], ids: set[int], args) -> tuple[dict[str, set[str]], dict[str, str]]:
     """Returns ({exe: {game names}}, {installdir: game name})."""
-    oses = None if args.os == "all" else set(args.os.split(","))
     types = None if args.types == "all" else set(args.types.split(","))
-    skip_launch = set() if args.launch_types == "all" else SKIP_LAUNCH_TYPES
     exes: dict[str, set[str]] = {}
     dirs: dict[str, str] = {}
     for appid in sorted(ids):
@@ -196,25 +156,14 @@ def extract(cache: dict[str, dict], ids: set[int], args) -> tuple[dict[str, set[
             continue
         name = a["name"] or str(appid)
         found = False
-        for entry in a["launch"]:
-            if not isinstance(entry, dict) or not launch_os_ok(entry, oses):
-                continue
-            if str(entry.get("type", "default")).lower() in skip_launch:
-                continue
-            raw = str(entry.get("executable", ""))
-            base = exe_basename(raw)
-            if not base:
+        for base, raw, _ in launches(a, args.os, allow_untagged=True, include_tools=args.launch_types == "all"):
+            if not args.keep_generic and is_junk(base):
                 continue
             low = base.lower()
-            # On Windows only real executables make sense as process names.
-            if oses == {"windows"} and not low.endswith(".exe"):
-                continue
-            if low in GENERIC_NAMES and not args.keep_generic:
-                continue
             exes.setdefault(base, set()).add(name)
             found = True
             # UE stub usually sits in the game root and starts Binaries/Win64/<Name>-Win64-Shipping.exe
-            at_root = "/" not in re.sub(r"^\\./+", "", raw.strip().replace("\\", "/"))
+            at_root = "/" not in re.sub(r"^\./+", "", raw.strip().replace("\\", "/"))
             if args.ue_shipping and at_root and low.endswith(".exe") and "-shipping" not in low:
                 exes.setdefault(f"{base[:-4]}-Win64-Shipping.exe", set()).add(name + " (UE guess)")
         if a["installdir"] and (found or args.dirs_for_all):
@@ -224,53 +173,13 @@ def extract(cache: dict[str, dict], ids: set[int], args) -> tuple[dict[str, set[
 
 # ---------- output ----------
 
-def rule_for_exe(exe: str, ci: bool) -> str:
-    return f"PROCESS-NAME-REGEX,(?i)^{rx_escape(exe)}$" if ci else f"PROCESS-NAME,{exe}"
-
-
 def rule_for_dir(d: str) -> str:
-    return rf"PROCESS-PATH-REGEX,(?i).*[\\/]steamapps[\\/]common[\\/]{rx_escape(d)}[\\/].*"
-
-
-def q(s: str) -> str:
-    return "'" + s.replace("'", "''") + "'"
-
-
-def render(exes, dirs, args, source: str) -> str:
-    if args.case_insensitive:  # merge names that differ only by case
-        merged: dict[str, set[str]] = {}
-        for e, g in exes.items():
-            merged.setdefault(e.lower(), set()).update(g)
-        exes = merged
-    rules: list[tuple[str, str]] = []  # (comment, rule)
-    if args.path_rules == "all":
-        rules.append(("all Steam games", STEAM_PATH_RULE))
-    elif args.path_rules == "per-game":
-        for d in sorted(dirs, key=str.lower):
-            rules.append((dirs[d], rule_for_dir(d)))
-    for e in sorted(exes, key=str.lower):
-        g = sorted(exes[e])
-        rules.append((", ".join(g[:3]) + (f" (+{len(g) - 3})" if len(g) > 3 else ""),
-                      rule_for_exe(e, args.case_insensitive)))
-    out = [
-        "# Mihomo rule-provider (behavior: classical)",
-        f"# Source: Steam PICS app config ({source})",
-        f"# Generated: {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC}",
-        f"# Rules: {len(rules)}",
-    ]
-    if args.format == "yaml":
-        out.append("payload:")
-        for c, r in rules:
-            if args.comments:
-                out.append(f"  # {c.replace(chr(10), ' ')}")
-            out.append(f"  - {q(r)}")
-    else:
-        out += [r for _, r in rules]
-    return "\n".join(out) + "\n"
+    return rf"{STEAM_PATH_RULE}{rx_escape(d)}[\\/]"
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Steam PICS app config -> Mihomo rule-provider")
+    ap = argparse.ArgumentParser(prog="python -m scripts.steam",
+                                 description="Steam PICS app config -> Mihomo rule-provider")
     src = ap.add_argument_group("app IDs")
     src.add_argument("--appid", type=int, action="append", default=[])
     src.add_argument("--appids-file", type=Path, action="append", default=[])
@@ -282,10 +191,10 @@ def main() -> int:
     ap.add_argument("--format", choices=["yaml", "text"], default="yaml")
     ap.add_argument("--cache", type=Path, help="JSON cache of fetched app configs (resumable)")
     ap.add_argument("--chunk", type=int, default=200, help="apps per PICS request")
-    ap.add_argument("--os", default="windows", help="windows, linux, macos, comma-separated, or all")
+    add_platform_argument(ap, "windows")
     ap.add_argument("--types", default="game", help="app types: game,application,demo,tool... or all")
     ap.add_argument("--launch-types", default="playable", choices=["playable", "all"],
-                    help="'playable' skips editor/server launch options")
+                    help="'playable' skips editor, server and configuration entries")
     ap.add_argument("--keep-generic", action="store_true", help="keep names like game.exe, launcher.exe")
     ap.add_argument("--path-rules", choices=["none", "per-game", "all"], default="none",
                     help="per-game: PROCESS-PATH-REGEX for each game's installdir; "
@@ -298,7 +207,6 @@ def main() -> int:
     ap.add_argument("--comments", action="store_true")
     ap.add_argument("--names-out", type=Path, help="also write a plain exe list (for --extra)")
     args = ap.parse_args()
-    args.os = args.os.lower()
 
     ids: set[int] = set(args.appid)
     for f in args.appids_file:
@@ -331,11 +239,23 @@ def main() -> int:
         log("Continuing with cached data")
 
     exes, dirs = extract(cache, ids, args)
-    source = f"{len(ids)} app IDs"
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(render(exes, dirs, args, source), encoding="utf-8")
+    catalog = Catalog(comments=args.comments)
+    for name, games in exes.items():
+        catalog.add(name, games)
+    if args.path_rules == "all":
+        catalog.extra_rules[STEAM_PATH_RULE] = "all Steam games"
+    elif args.path_rules == "per-game":
+        for directory in sorted(dirs, key=str.lower):
+            if "," not in directory and directory.isprintable():
+                catalog.extra_rules[rule_for_dir(directory)] = dirs[directory]
+    rules = catalog.rules(args.os, case_insensitive=args.case_insensitive)
+    if not rules:
+        log("No usable game data.")
+        return 1
+    sources = [f"Steam PICS app config ({len(ids)} app IDs)"]
+    write_text(args.output, render(rules, sources, args.os, args.format, comments=args.comments))
     if args.names_out:
-        args.names_out.write_text("\n".join(sorted(exes, key=str.lower)) + "\n", encoding="utf-8")
+        write_text(args.names_out, "\n".join(sorted(exes, key=str.lower)) + "\n")
     log(f"Apps: {len(ids)}, exe names: {len(exes)}, game folders: {len(dirs)} -> {args.output}")
     return 0
 

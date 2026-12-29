@@ -6,7 +6,8 @@ on:
   push:
     branches: [main]
     paths:
-      - "*.py"
+      - "**/*.py"
+      - "requirements.txt"
       - ".github/workflows/build.yml"
   workflow_dispatch:            # "Run workflow" button
 
@@ -21,22 +22,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      # Discord: detectable list. NVIDIA: current fingerprint.db from the public
-      # ontology manifest (sha256 checked). Xbox: newest KGL revision after
-      # sources/xbox_rev.txt, unpacked in pure Python. A source that fails falls
-      # back to its last snapshot in sources/*.tsv.
+      - name: Install Steam cache parser
+        run: python -m pip install -r requirements.txt
+
       - name: Build ruleset
         run: >
-          python all_games_to_mihomo.py --remote --no-registry
-          --collapse-ue --anticheat --path-rules --case-insensitive
+          python -m games_ruleset --remote --no-registry --steam
+          --os all --split-by-os --collapse-ue --anticheat --path-rules
           --no-timestamp --sources-dir sources
           -o ruleset/games.yaml --text-output ruleset/games.txt
+
+      - name: Test generators, all providers and offline replay
+        run: python -m unittest discover -s tests -v
 
       - name: Commit if changed
         run: |

@@ -1,0 +1,2 @@
+# Only needed to refresh native Steam launch options from Ludusavi.
+PyYAML>=6.0.2,<7
